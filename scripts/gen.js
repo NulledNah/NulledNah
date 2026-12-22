@@ -44,7 +44,7 @@ const lineSvg = (key, val, ind = 0, right = null) =>
     `<tspan fill="${KEY}" font-weight="700">${esc(key)}</tspan>` +
     `<tspan x="${VX}" fill="${VAL}">${esc(val)}</tspan></text>` +
     (right
-      ? `<text x="${W - PAD}" y="${Math.round(L / 2) + 5}" text-anchor="end" font-family="${FF}" font-size="15"` +
+      ? `<text x="${W - PAD}" y="${Math.round(L / 2) + 5}" text-anchor="end" font-family="${FF}" font-size="${right.strong ? 15 : 13}"` +
         `${right.strong ? ' font-weight="700"' : ''} fill="${right.strong ? KEY : GRAY}">${esc(right.text)}</text>`
       : ''));
 const sectionSvg = (label, ind = 0) =>
@@ -104,7 +104,7 @@ function mobileSvg(entries) {
       const kx = MPAD + e.ind;
       body += t(kx, y + 12, e.key, KEY, { bold: true });
       if (e.right) {
-        body += t(MW - MPAD, y + 12, e.right.text, e.right.strong ? KEY : GRAY, { bold: !!e.right.strong, anchor: 'end' });
+        body += t(MW - MPAD, y + 12, e.right.text, e.right.strong ? KEY : GRAY, { bold: !!e.right.strong, anchor: 'end', size: e.right.strong ? MFONT : 11 });
       }
       y += LH;
       const vx = kx + 10;
