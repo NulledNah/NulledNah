@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
 const W = 840, PAD = 22, IND = 22, VX = 280, L = 34;
-const KEY = '#FFBD00', VAL = '#E6E6E6', BG = '#000000';
+const KEY = '#FFBD00', VAL = '#E6E6E6', GRAY = '#8A8A8A', BG = '#000000';
 const FF = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -32,17 +32,21 @@ const OVERRIDES = {
 };
 
 const MAXLEN = 58;
+const MAXLEN_BADGE = 52;
 const NEW_DAYS = 7;
 
 // ---------- desktop rendering ----------
 const open = (h, label) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(label)}">`;
 const row = (h, inner) => open(h, '') + `<rect width="${W}" height="${h}" fill="${BG}"/>` + inner + '</svg>\n';
-const lineSvg = (key, val, ind = 0, isNew = false) =>
+const lineSvg = (key, val, ind = 0, right = null) =>
   row(L, `<text x="${PAD + ind}" y="${Math.round(L / 2) + 5}" font-family="${FF}" font-size="15">` +
     `<tspan fill="${KEY}" font-weight="700">${esc(key)}</tspan>` +
     `<tspan x="${VX}" fill="${VAL}">${esc(val)}</tspan></text>` +
-    (isNew ? `<text x="${W - PAD}" y="${Math.round(L / 2) + 5}" text-anchor="end" font-family="${FF}" font-size="15" font-weight="700" fill="${KEY}">New!</text>` : ''));
+    (right
+      ? `<text x="${W - PAD}" y="${Math.round(L / 2) + 5}" text-anchor="end" font-family="${FF}" font-size="15"` +
+        `${right.strong ? ' font-weight="700"' : ''} fill="${right.strong ? KEY : GRAY}">${esc(right.text)}</text>`
+      : ''));
 const sectionSvg = (label, ind = 0) =>
   row(L, `<text x="${PAD + ind}" y="${Math.round(L / 2) + 5}" font-family="${FF}" font-size="15" font-weight="700" fill="${KEY}">\u25bc ${esc(label)}</text>`);
 const HSIZE = 18, HGAP = 17;
@@ -99,7 +103,9 @@ function mobileSvg(entries) {
     } else if (e.t === 'kv') {
       const kx = MPAD + e.ind;
       body += t(kx, y + 12, e.key, KEY, { bold: true });
-      if (e.isNew) body += t(MW - MPAD, y + 12, 'New!', KEY, { bold: true, anchor: 'end' });
+      if (e.right) {
+        body += t(MW - MPAD, y + 12, e.right.text, e.right.strong ? KEY : GRAY, { bold: !!e.right.strong, anchor: 'end' });
+      }
       y += LH;
       const vx = kx + 10;
       const max = Math.floor((MW - vx - MPAD) / CW);
@@ -128,18 +134,37 @@ function descOf(key, apiDesc, maxLen = MAXLEN) {
   return d;
 }
 
-async function listRepos() {
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  return `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCFullYear()).slice(-2)}`;
+}
+
+function badgeFor(pushedAt) {
+  if (!pushedAt) return null;
+  const isNew = (Date.now() - Date.parse(pushedAt)) <= NEW_DAYS * 86400000;
+  const when = isNew ? 'New!' : fmtWhen(pushedAt);
+  return when ? { text: when, strong: isNew } : null;
+}
+
+function apiHeaders() {
   const token = process.env.GITHUB_TOKEN;
-  const headers = {
+  const h = {
     'Accept': 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'profile-generator',
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`https://api.github.com/users/${USER}/repos?per_page=100&type=owner`, { headers });
+  if (token) h.Authorization = `Bearer ${token}`;
+  return h;
+}
+
+async function getJson(url) {
+  const res = await fetch(url, { headers: apiHeaders() });
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);
   return res.json();
 }
+
+const listRepos = () => getJson(`https://api.github.com/users/${USER}/repos?per_page=100&type=owner`);
 
 const byStars = list => list.slice().sort((a, b) =>
   (b.stars - a.stars) || a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
@@ -149,25 +174,35 @@ const byStars = list => list.slice().sort((a, b) =>
   const repos = all
     .filter(r => !r.fork && !r.archived && r.name !== PROFILE_REPO)
     .map(r => {
-      const isNew = r.pushed_at ? (Date.now() - Date.parse(r.pushed_at)) <= NEW_DAYS * 86400000 : false;
+      const right = badgeFor(r.pushed_at);
       return {
         key: r.name,
         stars: r.stargazers_count || 0,
-        desc: descOf(r.name.toLowerCase(), r.description, isNew ? 52 : MAXLEN),
+        desc: descOf(r.name.toLowerCase(), r.description, right ? MAXLEN_BADGE : MAXLEN),
         href: r.html_url,
-        isNew,
+        right,
         group: UNI_OWN.has(r.name) ? 'uni' : ((r.topics || []).includes(TOPIC) ? 'plugins' : 'repos'),
       };
     });
 
+  const extData = await Promise.all(UNI_EXTERNAL.map(async e => {
+    let pushed = null;
+    try { pushed = (await getJson(`https://api.github.com/repos/${e.full}`)).pushed_at; } catch {}
+    return { ...e, pushed };
+  }));
+
   const reposGroup = byStars(repos.filter(r => r.group === 'repos'));
   const pluginsGroup = byStars(repos.filter(r => r.group === 'plugins'));
   const uniGroup = repos.filter(r => r.group === 'uni').sort((a, b) => a.key.localeCompare(b.key))
-    .concat(UNI_EXTERNAL.map(e => ({
-      key: e.name,
-      desc: OVERRIDES[e.name] || e.desc,
-      href: 'https://github.com/' + e.full,
-    })));
+    .concat(extData.map(e => {
+      const right = badgeFor(e.pushed);
+      return {
+        key: e.name,
+        desc: OVERRIDES[e.name] || e.desc,
+        href: 'https://github.com/' + e.full,
+        right,
+      };
+    }));
 
   const entries = [
     { t: 'bar', mir: true },
@@ -177,13 +212,13 @@ const byStars = list => list.slice().sort((a, b) =>
     { t: 'kv', key: 'stack', val: 'python \u00b7 typescript \u00b7 javascript \u00b7 assembly \u00b7 zig', ind: 0 },
 
     { t: 'section', label: 'Repos', ind: 0, href: REPOS_URL },
-    ...reposGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND, href: r.href, isNew: r.isNew })),
+    ...reposGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND, href: r.href, right: r.right })),
 
     { t: 'section', label: 'Opencode Plugins', ind: IND, href: TOPIC_URL },
-    ...pluginsGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href, isNew: r.isNew })),
+    ...pluginsGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href, right: r.right })),
 
     { t: 'section', label: 'Uni', ind: IND },
-    ...uniGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href, isNew: r.isNew })),
+    ...uniGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href, right: r.right })),
 
     { t: 'bar', mir: false },
   ];
@@ -192,7 +227,7 @@ const byStars = list => list.slice().sort((a, b) =>
     if (e.t === 'bar') return barSvg(e.mir ? STOPS_MIR : STOPS);
     if (e.t === 'host') return headerSvg;
     if (e.t === 'section') return sectionSvg(e.label, e.ind);
-    return lineSvg(e.key, e.val, e.ind, e.isNew);
+    return lineSvg(e.key, e.val, e.ind, e.right);
   };
   const altOf = e => (e.t === 'host' ? 'NulledNah' : e.t === 'section' ? e.label : e.t === 'kv' ? e.key : '');
 
