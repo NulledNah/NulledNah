@@ -32,15 +32,17 @@ const OVERRIDES = {
 };
 
 const MAXLEN = 58;
+const NEW_DAYS = 7;
 
 // ---------- desktop rendering ----------
 const open = (h, label) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(label)}">`;
 const row = (h, inner) => open(h, '') + `<rect width="${W}" height="${h}" fill="${BG}"/>` + inner + '</svg>\n';
-const lineSvg = (key, val, ind = 0) =>
+const lineSvg = (key, val, ind = 0, isNew = false) =>
   row(L, `<text x="${PAD + ind}" y="${Math.round(L / 2) + 5}" font-family="${FF}" font-size="15">` +
     `<tspan fill="${KEY}" font-weight="700">${esc(key)}</tspan>` +
-    `<tspan x="${VX}" fill="${VAL}">${esc(val)}</tspan></text>`);
+    `<tspan x="${VX}" fill="${VAL}">${esc(val)}</tspan></text>` +
+    (isNew ? `<text x="${W - PAD}" y="${Math.round(L / 2) + 5}" text-anchor="end" font-family="${FF}" font-size="15" font-weight="700" fill="${KEY}">New!</text>` : ''));
 const sectionSvg = (label, ind = 0) =>
   row(L, `<text x="${PAD + ind}" y="${Math.round(L / 2) + 5}" font-family="${FF}" font-size="15" font-weight="700" fill="${KEY}">\u25bc ${esc(label)}</text>`);
 const HSIZE = 18, HGAP = 17;
@@ -97,6 +99,7 @@ function mobileSvg(entries) {
     } else if (e.t === 'kv') {
       const kx = MPAD + e.ind;
       body += t(kx, y + 12, e.key, KEY, { bold: true });
+      if (e.isNew) body += t(MW - MPAD, y + 12, 'New!', KEY, { bold: true, anchor: 'end' });
       y += LH;
       const vx = kx + 10;
       const max = Math.floor((MW - vx - MPAD) / CW);
@@ -118,10 +121,10 @@ function mobileSvg(entries) {
 }
 
 // ---------- data ----------
-function descOf(key, apiDesc) {
+function descOf(key, apiDesc, maxLen = MAXLEN) {
   if (OVERRIDES[key]) return OVERRIDES[key];
   let d = (apiDesc || '').trim();
-  if (d.length > MAXLEN) d = d.slice(0, MAXLEN - 1).trimEnd() + '\u2026';
+  if (d.length > maxLen) d = d.slice(0, maxLen - 1).trimEnd() + '\u2026';
   return d;
 }
 
@@ -145,13 +148,17 @@ const byStars = list => list.slice().sort((a, b) =>
   const all = await listRepos();
   const repos = all
     .filter(r => !r.fork && !r.archived && r.name !== PROFILE_REPO)
-    .map(r => ({
-      key: r.name,
-      stars: r.stargazers_count || 0,
-      desc: descOf(r.name.toLowerCase(), r.description),
-      href: r.html_url,
-      group: UNI_OWN.has(r.name) ? 'uni' : ((r.topics || []).includes(TOPIC) ? 'plugins' : 'repos'),
-    }));
+    .map(r => {
+      const isNew = r.pushed_at ? (Date.now() - Date.parse(r.pushed_at)) <= NEW_DAYS * 86400000 : false;
+      return {
+        key: r.name,
+        stars: r.stargazers_count || 0,
+        desc: descOf(r.name.toLowerCase(), r.description, isNew ? 52 : MAXLEN),
+        href: r.html_url,
+        isNew,
+        group: UNI_OWN.has(r.name) ? 'uni' : ((r.topics || []).includes(TOPIC) ? 'plugins' : 'repos'),
+      };
+    });
 
   const reposGroup = byStars(repos.filter(r => r.group === 'repos'));
   const pluginsGroup = byStars(repos.filter(r => r.group === 'plugins'));
@@ -170,13 +177,13 @@ const byStars = list => list.slice().sort((a, b) =>
     { t: 'kv', key: 'stack', val: 'python \u00b7 typescript \u00b7 javascript \u00b7 assembly \u00b7 zig', ind: 0 },
 
     { t: 'section', label: 'Repos', ind: 0, href: REPOS_URL },
-    ...reposGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND, href: r.href })),
+    ...reposGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND, href: r.href, isNew: r.isNew })),
 
     { t: 'section', label: 'Opencode Plugins', ind: IND, href: TOPIC_URL },
-    ...pluginsGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href })),
+    ...pluginsGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href, isNew: r.isNew })),
 
     { t: 'section', label: 'Uni', ind: IND },
-    ...uniGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href })),
+    ...uniGroup.map(r => ({ t: 'kv', key: r.key, val: r.desc, ind: IND * 2, href: r.href, isNew: r.isNew })),
 
     { t: 'bar', mir: false },
   ];
@@ -185,7 +192,7 @@ const byStars = list => list.slice().sort((a, b) =>
     if (e.t === 'bar') return barSvg(e.mir ? STOPS_MIR : STOPS);
     if (e.t === 'host') return headerSvg;
     if (e.t === 'section') return sectionSvg(e.label, e.ind);
-    return lineSvg(e.key, e.val, e.ind);
+    return lineSvg(e.key, e.val, e.ind, e.isNew);
   };
   const altOf = e => (e.t === 'host' ? 'NulledNah' : e.t === 'section' ? e.label : e.t === 'kv' ? e.key : '');
 
